@@ -31,6 +31,7 @@ set search_path = public
 as $$
 declare
     v_used integer;
+    v_allowed boolean := false;
 begin
     insert into public.weffy_usage (telegram_user_id, usage_date, requests_used)
     values (p_telegram_user_id, timezone('utc', now())::date, 1)
@@ -40,7 +41,9 @@ begin
       where public.weffy_usage.requests_used < p_daily_limit
     returning requests_used into v_used;
 
-    if not found then
+    if found then
+        v_allowed := true;
+    else
         select requests_used into v_used
         from public.weffy_usage
         where telegram_user_id = p_telegram_user_id
@@ -48,7 +51,7 @@ begin
     end if;
 
     return query select
-        (v_used <= p_daily_limit),
+        v_allowed,
         v_used,
         p_daily_limit,
         (date_trunc('day', timezone('utc', now())) + interval '1 day') at time zone 'utc';
