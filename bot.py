@@ -63,9 +63,14 @@ AI_BASE_URL = (
     else "https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1"
 )
 DEFAULT_MODELS = [
-    "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
-    "@cf/zai-org/glm-4.7-flash",
     "@cf/google/gemma-4-26b-a4b-it",
+    "@cf/qwen/qwen3.8-27b",
+    "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+    "@cf/zai-org/glm-5.3",
+    "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "@cf/openai/gpt-oss-20b",
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "@cf/zai-org/glm-4.7-flash",
 ]
 AI_MODEL = os.getenv("AI_MODEL", DEFAULT_MODELS[0]).strip()
 AI_FALLBACK_MODELS = [
@@ -137,6 +142,15 @@ async def start_heartbeat(app: Application) -> None:
     global heartbeat_task
     heartbeat_task = asyncio.create_task(telegram_heartbeat(app))
     log.info("Telegram heartbeat enabled (every %s seconds)", HEARTBEAT_INTERVAL)
+    public_url = os.getenv("PUBLIC_BASE_URL", "https://weffyai.onrender.com").rstrip("/")
+    try:
+        from telegram import MenuButtonWebApp, WebAppInfo
+        await app.bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(text="Weffy AI", web_app=WebAppInfo(url=f"{public_url}/app"))
+        )
+        log.info("Telegram Mini App menu button configured")
+    except Exception as exc:
+        log.warning("Could not configure Telegram Mini App menu button: %s", type(exc).__name__)
 
 
 async def stop_heartbeat(app: Application) -> None:
@@ -253,6 +267,7 @@ def generate_answer(
     query: str,
     results: list[dict[str, str]],
     history: list[dict[str, str]],
+    model_override: str | None = None,
 ) -> str:
     sources = "\n\n".join(
         f"[{i}] {r['title']}\nURL: {r['url']}\nФрагмент: {r['snippet']}"
@@ -276,7 +291,8 @@ def generate_answer(
         )
 
     errors: list[str] = []
-    for model_name in AI_MODEL_CHAIN:
+    model_chain = list(dict.fromkeys(([model_override] if model_override else []) + AI_MODEL_CHAIN))
+    for model_name in model_chain:
         try:
             completion = ai.chat.completions.create(
                 model=model_name,
@@ -420,6 +436,9 @@ async def forget_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
+        from miniapp import handle_miniapp_request
+        if handle_miniapp_request(self):
+            return
         if self.path not in ("/", "/healthz"):
             self.send_error(404)
             return
@@ -429,6 +448,12 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        from miniapp import handle_miniapp_request
+        if handle_miniapp_request(self):
+            return
+        self.send_error(404)
 
     def log_message(self, format: str, *args: object) -> None:
         log.debug("Render health check: " + format, *args)
