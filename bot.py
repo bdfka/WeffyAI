@@ -314,9 +314,9 @@ async def models_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     for index, model_name in enumerate(AI_MODEL_CHAIN, start=1):
         marker = " ⭐ основная" if index == 1 else " ↪ резервная"
         lines.append(f"{index}. {model_name}{marker}")
-    lines.append("\\nПри ошибке или недоступности текущей модели бот автоматически пробует следующую.")
+    lines.append("\nПри ошибке или недоступности текущей модели бот автоматически пробует следующую.")
     lines.append("Все модели используют общую дневную квоту Workers AI.")
-    await update.effective_message.reply_text("\\n".join(lines))
+    await update.effective_message.reply_text("\n".join(lines))
 
 
 async def text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
