@@ -20,13 +20,8 @@ create table if not exists public.weffy_usage (
     primary key (telegram_user_id, usage_date, mode)
 );
 alter table public.weffy_usage add column if not exists mode text not null default 'normal';
-do $
-begin
-    if exists (select 1 from pg_constraint where conrelid = 'public.weffy_usage'::regclass and conname = 'weffy_usage_pkey') then
-        alter table public.weffy_usage drop constraint weffy_usage_pkey;
-    end if;
-    alter table public.weffy_usage add constraint weffy_usage_pkey primary key (telegram_user_id, usage_date, mode);
-end $;
+alter table public.weffy_usage drop constraint if exists weffy_usage_pkey;
+alter table public.weffy_usage add constraint weffy_usage_pkey primary key (telegram_user_id, usage_date, mode);
 alter table public.weffy_usage enable row level security;
 
 create or replace function public.weffy_consume_quota(
