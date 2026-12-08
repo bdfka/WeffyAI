@@ -14,15 +14,25 @@ alter table public.weffy_memory enable row level security;
 create table if not exists public.weffy_usage (
     telegram_user_id bigint not null,
     usage_date date not null default (timezone('utc', now())::date),
+    mode text not null default 'normal' check (mode in ('economy', 'normal', 'maximum')),
     requests_used integer not null default 0 check (requests_used >= 0),
     updated_at timestamptz not null default now(),
-    primary key (telegram_user_id, usage_date)
+    primary key (telegram_user_id, usage_date, mode)
 );
+alter table public.weffy_usage add column if not exists mode text not null default 'normal';
+do $
+begin
+    if exists (select 1 from pg_constraint where conrelid = 'public.weffy_usage'::regclass and conname = 'weffy_usage_pkey') then
+        alter table public.weffy_usage drop constraint weffy_usage_pkey;
+    end if;
+    alter table public.weffy_usage add constraint weffy_usage_pkey primary key (telegram_user_id, usage_date, mode);
+end $;
 alter table public.weffy_usage enable row level security;
 
 create or replace function public.weffy_consume_quota(
     p_telegram_user_id bigint,
-    p_daily_limit integer
+    p_daily_limit integer,
+    p_mode text default 'normal'
 )
 returns table(allowed boolean, used integer, daily_limit integer, reset_at timestamptz)
 language plpgsql
@@ -34,11 +44,12 @@ declare
     v_allowed boolean := false;
 begin
     insert into public.weffy_usage (telegram_user_id, usage_date, requests_used)
-    values (p_telegram_user_id, timezone('utc', now())::date, 1)
-    on conflict (telegram_user_id, usage_date)
+    values (p_telegram_user_id, timezone('utc', now())::date, p_mode, 1)
+    on conflict (telegram_user_id, usage_date, mode)
     do update set requests_used = public.weffy_usage.requests_used + 1,
                   updated_at = now()
       where public.weffy_usage.requests_used < p_daily_limit
+        and public.weffy_usage.mode = p_mode
     returning requests_used into v_used;
 
     if found then
@@ -47,7 +58,8 @@ begin
         select requests_used into v_used
         from public.weffy_usage
         where telegram_user_id = p_telegram_user_id
-          and usage_date = timezone('utc', now())::date;
+          and usage_date = timezone('utc', now())::date
+          and mode = p_mode;
     end if;
 
     return query select
@@ -58,5 +70,6 @@ begin
 end;
 $$;
 
-revoke all on function public.weffy_consume_quota(bigint, integer) from public, anon, authenticated;
-grant execute on function public.weffy_consume_quota(bigint, integer) to service_role;
+drop function if exists public.weffy_consume_quota(bigint, integer);
+revoke all on function public.weffy_consume_quota(bigint, integer, text) from public, anon, authenticated;
+grant execute on function public.weffy_consume_quota(bigint, integer, text) to service_role;
