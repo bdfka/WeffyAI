@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#101522"><title>Weffy AI</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#0d1220;--panel:#171f31;--panel2:#202b40;--text:#f4f7ff;--muted:#96a4bd;--accent:#65d5ff;--line:#2c3951}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -20%,#263d61 0,#0d1220 55%);color:var(--text);font:15px system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+main{max-width:760px;margin:auto;padding:18px 14px calc(22px + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;gap:12px;margin:6px 0 18px}.logo{width:44px;height:44px;border-radius:15px;background:linear-gradient(140deg,#5de0ff,#7568ff);display:grid;place-items:center;font-size:23px;box-shadow:0 8px 26px #4baaff44}
+h1{font-size:21px;margin:0} .sub{color:var(--muted);font-size:12px;margin-top:2px}
+.panel{background:#171f31eF;border:1px solid var(--line);border-radius:20px;padding:15px;margin-bottom:12px;box-shadow:0 12px 32px #0002}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px}.muted{color:var(--muted)}.usage{font-size:13px;margin-top:10px}
+.track{height:8px;background:#2b3850;border-radius:9px;overflow:hidden;margin-top:9px}.fill{height:100%;width:0;background:linear-gradient(90deg,#5dd8ff,#8275ff);transition:width .25s}
+select,textarea,button{font:inherit}select{width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:13px;padding:12px;margin-top:9px}
+.chat{display:flex;flex-direction:column;gap:10px;min-height:180px;max-height:48vh;overflow:auto;padding:2px 0 10px}
+.bubble{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;padding:11px 13px;border-radius:16px;max-width:92%}.mine{align-self:flex-end;background:#244768}.theirs{align-self:flex-start;background:#222e43}
+.composer{display:flex;gap:8px;align-items:flex-end}.composer textarea{flex:1;resize:none;min-height:48px;max-height:140px;background:#202b40;color:var(--text);border:1px solid var(--line);border-radius:15px;padding:12px;outline:none}
+button{border:0;border-radius:14px;background:linear-gradient(135deg,#57d7ff,#7771ff);color:#07111d;font-weight:700;padding:13px 16px;min-height:48px}button:disabled{opacity:.45}
+.small{font-size:12px;color:var(--muted);margin-top:9px}.error{color:#ff9b9b}.hidden{display:none}
+</style></head>
+<body><main>
+<header><div class="logo">✦</div><div><h1>Weffy AI</h1><div class="sub" id="welcome">Личный AI-помощник</div></div></header>
+<section class="panel"><div class="row"><strong>Твой лимит</strong><strong id="counter">—</strong></div><div class="track"><div class="fill" id="bar"></div></div><div class="usage muted" id="limit-note">Загрузка профиля…</div></section>
+<section class="panel"><div class="row"><strong>Модель</strong><span class="muted" style="font-size:12px">Можно переключать</span></div><select id="model"></select><div class="small">Доступность моделей и фактический расход зависят от квоты Workers AI.</div></section>
+<section class="panel"><div class="chat" id="chat"><div class="bubble theirs">Привет! Я Weffy AI. Напиши, чем помочь 👋</div></div><div class="composer"><textarea id="message" rows="1" placeholder="Напиши сообщение…"></textarea><button id="send">➤</button></div><div class="small" id="status">История диалога сохраняется в памяти аккаунта.</div></section>
+</main>
+<script>
+(()=>{const tg=window.Telegram?.WebApp;const $=id=>document.getElementById(id);let initData=tg?.initData||'';let busy=false;
+if(tg){tg.ready();tg.expand();tg.setHeaderColor('#101522');tg.setBackgroundColor('#0d1220')}
+function add(text,kind){const el=document.createElement('div');el.className='bubble '+kind;el.textContent=text;$('chat').appendChild(el);$('chat').scrollTop=$('chat').scrollHeight;return el}
+function usage(u){$('counter').textContent=u.used+' / '+u.limit;$('bar').style.width=Math.min(100,u.used/u.limit*100)+'%';$('limit-note').textContent='Осталось сегодня: '+u.remaining+' запросов · сброс в 00:00 UTC';}
+async function api(path,body){const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Telegram-Init-Data':initData},body:JSON.stringify(body||{})});const data=await res.json();if(!res.ok)throw new Error(data.error||'Ошибка запроса');return data}
+async function boot(){if(!initData){$('welcome').textContent='Открой приложение через Telegram';$('status').textContent='Авторизация работает только внутри Telegram Mini App.';$('status').className='small error';$('send').disabled=true;return}
+try{const data=await api('/api/auth',{initData});$('welcome').textContent='Привет, '+data.user.first_name+'!';for(const m of data.models){const o=document.createElement('option');o.value=m.id;o.textContent=m.label;$('model').appendChild(o)}usage(data.usage);if(!data.usage.memory_enabled)$('status').textContent='Supabase не подключён — память и лимиты пока недоступны.'}
+catch(e){$('welcome').textContent='Не удалось войти';$('status').textContent=e.message;$('status').className='small error';$('send').disabled=true}}
+async function send(){const text=$('message').value.trim();if(!text||busy)return;busy=true;$('send').disabled=true;add(text,'mine');$('message').value='';const pending=add('Weffy думает…','theirs');
+try{const data=await api('/api/chat',{message:text,model:$('model').value});pending.textContent=data.answer;usage(data.usage)}
+catch(e){pending.textContent=e.message;pending.classList.add('error')}
+finally{busy=false;$('send').disabled=false;$('message').focus()}}
+$('send').addEventListener('click',send);$('message').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}});boot()})();
+</script></body></html>
