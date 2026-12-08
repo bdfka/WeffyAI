@@ -23,9 +23,25 @@ logging.basicConfig(
 log = logging.getLogger("weffy-ai")
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-AI_API_KEY = os.getenv("AI_API_KEY", "").strip() or "local-model"
-AI_BASE_URL = os.getenv("AI_BASE_URL", "https://api.openai.com/v1").strip()
-AI_MODEL = os.getenv("AI_MODEL", "gpt-4o-mini").strip()
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+AI_BASE_URL = (
+    f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1"
+    if CLOUDFLARE_ACCOUNT_ID
+    else "https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1"
+)
+DEFAULT_MODELS = [
+    "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
+    "@cf/zai-org/glm-4.7-flash",
+    "@cf/google/gemma-4-26b-a4b-it",
+]
+AI_MODEL = os.getenv("AI_MODEL", DEFAULT_MODELS[0]).strip()
+AI_FALLBACK_MODELS = [
+    model.strip()
+    for model in os.getenv("AI_FALLBACK_MODELS", ",".join(DEFAULT_MODELS[1:])).split(",")
+    if model.strip()
+]
+AI_MODEL_CHAIN = list(dict.fromkeys([AI_MODEL, *AI_FALLBACK_MODELS]))
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 MAX_RESULTS = max(1, min(int(os.getenv("MAX_RESULTS", "5")), 10))
@@ -37,10 +53,9 @@ MAX_TELEGRAM_MESSAGE = 4000
 
 if not BOT_TOKEN:
     raise RuntimeError("Не задан TELEGRAM_BOT_TOKEN в переменных окружения Render")
-if not AI_API_KEY:
-    raise RuntimeError("Не задан AI_API_KEY в переменных окружения Render")
-
-ai = OpenAI(api_key=AI_API_KEY or "local-model", base_url=AI_BASE_URL)
+# Cloudflare credentials are checked when a model request is made, so the bot can
+# still start and serve health checks while environment variables are configured.
+ai = OpenAI(api_key=CLOUDFLARE_API_TOKEN or "missing-cloudflare-token", base_url=AI_BASE_URL)
 memory_db: Client | None = None
 if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY:
     memory_db = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
@@ -198,12 +213,30 @@ def generate_answer(
         "role": "user",
         "content": f"Сообщение пользователя: {query}\n\nРезультаты интернет-поиска:\n{sources or 'Нет результатов.'}",
     })
-    completion = ai.chat.completions.create(
-        model=AI_MODEL,
-        temperature=0.35,
-        messages=messages,
-    )
-    return completion.choices[0].message.content or "Не удалось подготовить ответ."
+    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
+        raise RuntimeError(
+            "Cloudflare не настроен: добавь CLOUDFLARE_ACCOUNT_ID и CLOUDFLARE_API_TOKEN в Render Environment."
+        )
+
+    errors: list[str] = []
+    for model_name in AI_MODEL_CHAIN:
+        try:
+            completion = ai.chat.completions.create(
+                model=model_name,
+                temperature=0.35,
+                messages=messages,
+                max_tokens=700,
+            )
+            answer = completion.choices[0].message.content
+            if answer:
+                log.info("Ответ сгенерирован моделью %s", model_name)
+                return answer
+            errors.append(f"{model_name}: пустой ответ")
+        except Exception as exc:
+            log.warning("Модель %s недоступна: %s", model_name, exc)
+            errors.append(f"{model_name}: {type(exc).__name__}")
+
+    raise RuntimeError("Все модели Cloudflare недоступны. " + "; ".join(errors))
 
 
 async def answer_query(update: Update, query: str) -> None:
@@ -255,7 +288,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
         "Привет! Я Weffy AI 🤖\n\n"
         "Я общаюсь, ищу информацию в интернете и помню контекст наших диалогов.\n"
-        "Команды: /start, /help, /search запрос, /memory, /forget."
+        "Команды: /start, /help, /search запрос, /models, /memory, /forget."
     )
 
 
@@ -264,6 +297,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "Weffy AI:\n"
         "• Отправь обычное сообщение — я отвечу и при необходимости поищу в интернете.\n"
         "• /search запрос — поиск по интернету.\n"
+        "• /models — список моделей и порядок автоматического переключения.\n"
         "• /memory — информация о памяти.\n"
         "• /forget — удалить сохранённую историю твоего Telegram-аккаунта.\n"
         "• banwords.txt — список ограниченных слов.\n\n"
@@ -273,6 +307,16 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await answer_query(update, " ".join(context.args))
+
+
+async def models_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    lines = ["🧠 Модели WeffyAI — порядок попыток:"]
+    for index, model_name in enumerate(AI_MODEL_CHAIN, start=1):
+        marker = " ⭐ основная" if index == 1 else " ↪ резервная"
+        lines.append(f"{index}. {model_name}{marker}")
+    lines.append("\\nПри ошибке или недоступности текущей модели бот автоматически пробует следующую.")
+    lines.append("Все модели используют общую дневную квоту Workers AI.")
+    await update.effective_message.reply_text("\\n".join(lines))
 
 
 async def text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -338,10 +382,11 @@ def main() -> None:
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("search", search_command))
+    app.add_handler(CommandHandler("models", models_command))
     app.add_handler(CommandHandler("memory", memory_command))
     app.add_handler(CommandHandler("forget", forget_command))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_message))
-    log.info("Weffy AI is running with model=%s; persistent_memory=%s", AI_MODEL, memory_db is not None)
+    log.info("Weffy AI model chain=%s; persistent_memory=%s", AI_MODEL_CHAIN, memory_db is not None)
     app.run_polling()
 
 
