@@ -3,6 +3,8 @@ import logging
 import os
 import re
 import time
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from ddgs import DDGS
@@ -288,7 +290,31 @@ async def forget_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.effective_message.reply_text("Не удалось удалить память. Попробуй позже.")
 
 
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        if self.path not in ("/", "/healthz"):
+            self.send_error(404)
+            return
+        body = b"ok"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        log.debug("Render health check: " + format, *args)
+
+
+def start_health_server() -> None:
+    port = int(os.getenv("PORT", "10000"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+    threading.Thread(target=server.serve_forever, name="weffy-health", daemon=True).start()
+    log.info("Render health endpoint listening on 0.0.0.0:%s", port)
+
+
 def main() -> None:
+    start_health_server()
     app = (
         Application.builder()
         .token(BOT_TOKEN)
