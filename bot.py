@@ -78,7 +78,7 @@ AI_FALLBACK_MODELS = [
     for model in os.getenv("AI_FALLBACK_MODELS", ",".join(DEFAULT_MODELS[1:])).split(",")
     if model.strip()
 ]
-AI_MODEL_CHAIN = list(dict.fromkeys([AI_MODEL, *AI_FALLBACK_MODELS]))
+AI_MODEL_CHAIN = list(dict.fromkeys([AI_MODEL, *AI_FALLBACK_MODELS, *DEFAULT_MODELS]))
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 MAX_RESULTS = max(1, min(int(os.getenv("MAX_RESULTS", "5")), 10))
