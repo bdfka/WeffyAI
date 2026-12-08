@@ -43,7 +43,7 @@ declare
     v_used integer;
     v_allowed boolean := false;
 begin
-    insert into public.weffy_usage (telegram_user_id, usage_date, requests_used)
+    insert into public.weffy_usage (telegram_user_id, usage_date, mode, requests_used)
     values (p_telegram_user_id, timezone('utc', now())::date, p_mode, 1)
     on conflict (telegram_user_id, usage_date, mode)
     do update set requests_used = public.weffy_usage.requests_used + 1,
