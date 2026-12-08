@@ -10,7 +10,6 @@ from dotenv import load_dotenv
 from openai import OpenAI
 import pymorphy3
 from telegram import Update
-from telegram.constants import ChatAction
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 load_dotenv()
@@ -26,6 +25,7 @@ AI_BASE_URL = os.getenv("AI_BASE_URL", "https://api.openai.com/v1").strip()
 AI_MODEL = os.getenv("AI_MODEL", "gpt-4o-mini").strip()
 MAX_RESULTS = max(1, min(int(os.getenv("MAX_RESULTS", "5")), 10))
 COOLDOWN_SECONDS = max(0, int(os.getenv("COOLDOWN_SECONDS", "3")))
+HEARTBEAT_INTERVAL = 180
 MAX_QUERY_LENGTH = 500
 MAX_TELEGRAM_MESSAGE = 4000
 
@@ -37,6 +37,35 @@ if not AI_API_KEY:
 ai = OpenAI(api_key=AI_API_KEY, base_url=AI_BASE_URL)
 morph = pymorphy3.MorphAnalyzer()
 last_request: dict[int, float] = {}
+heartbeat_task: asyncio.Task | None = None
+
+
+async def telegram_heartbeat(app: Application) -> None:
+    """Check Telegram Bot API every 3 minutes while the bot process is alive."""
+    while True:
+        await asyncio.sleep(HEARTBEAT_INTERVAL)
+        try:
+            me = await app.bot.get_me()
+            log.info("Heartbeat OK — Telegram API reachable as @%s", me.username)
+        except Exception:
+            log.exception("Telegram heartbeat failed")
+
+
+async def start_heartbeat(app: Application) -> None:
+    global heartbeat_task
+    heartbeat_task = asyncio.create_task(telegram_heartbeat(app))
+    log.info("Telegram heartbeat enabled (every %s seconds)", HEARTBEAT_INTERVAL)
+
+
+async def stop_heartbeat(app: Application) -> None:
+    global heartbeat_task
+    if heartbeat_task is not None:
+        heartbeat_task.cancel()
+        try:
+            await heartbeat_task
+        except asyncio.CancelledError:
+            pass
+        heartbeat_task = None
 
 
 def read_banwords() -> list[str]:
@@ -56,7 +85,6 @@ def query_is_blocked(query: str) -> bool:
     words = read_banwords()
     blocked = set()
     for word in words:
-        # Keep entries such as 18+ as exact tokens; normalize ordinary words.
         if re.fullmatch(r"[а-яё]+", word):
             blocked.add(morph.parse(word)[0].normal_form)
         else:
@@ -70,7 +98,6 @@ def query_is_blocked(query: str) -> bool:
             if morph.parse(token)[0].normal_form in blocked:
                 return True
 
-    # Multi-word entries are matched as phrases with word boundaries.
     for entry in words:
         if " " in entry and re.search(
             r"(?<!\w)" + re.escape(entry) + r"(?!\w)", query, re.IGNORECASE
@@ -199,7 +226,13 @@ async def text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 def main() -> None:
-    app = Application.builder().token(BOT_TOKEN).build()
+    app = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .post_init(start_heartbeat)
+        .post_shutdown(stop_heartbeat)
+        .build()
+    )
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("search", search_command))
