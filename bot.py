@@ -22,6 +22,31 @@ logging.basicConfig(
 log = logging.getLogger("weffy-ai")
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+
+# HTTPX logs Telegram API request URLs at INFO level. Telegram embeds the bot
+# token in those URLs, so keep transport logs quiet and redact the token from
+# any other log record as a defense in depth.
+class SecretRedactionFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if BOT_TOKEN:
+            try:
+                rendered = record.getMessage()
+                if BOT_TOKEN in rendered:
+                    rendered = rendered.replace(BOT_TOKEN, "[REDACTED]")
+                    record.msg = rendered
+                    record.args = ()
+            except Exception:
+                record.msg = "[log message redacted]"
+                record.args = ()
+        return True
+
+
+for handler in logging.getLogger().handlers:
+    handler.addFilter(SecretRedactionFilter())
+
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+logging.getLogger("telegram.request").setLevel(logging.WARNING)
 CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 AI_BASE_URL = (
@@ -275,7 +300,21 @@ async def answer_query(update: Update, query: str) -> None:
     status = await message.reply_text("🧠 Weffy AI думает и ищет информацию…")
     try:
         history = await asyncio.to_thread(load_user_memory, user.id)
-        results = await asyncio.to_thread(search_web, query)
+
+        # Search is optional: greetings and short conversational messages do
+        # not need web results. Search failures must never block the AI reply.
+        greeting_only = bool(re.fullmatch(
+            r"[\\s!?.:,;…]*(?:привет|здравствуй(?:те)?|хай|хелло|hello|hi|доброе утро|добрый день|добрый вечер|как дела|спасибо|ок|окей)[\\s!?.:,;…]*",
+            query,
+            re.IGNORECASE,
+        ))
+        results: list[dict[str, str]] = []
+        if not greeting_only:
+            try:
+                results = await asyncio.to_thread(search_web, query)
+            except Exception as exc:
+                log.warning("Интернет-поиск временно недоступен (%s); отвечаю без результатов", type(exc).__name__)
+
         response = await asyncio.to_thread(generate_answer, query, results, history)
         await asyncio.to_thread(save_memory_turn, user.id, query, response)
 
