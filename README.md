@@ -55,3 +55,15 @@ python bot.py
 - AI endpoint должен быть доступен из Render по сети.
 - Бесплатные сервисы Render имеют ограничения и могут засыпать; их файловая система временная. Память поэтому хранится в Supabase, а не в локальном SQLite.
 - Ошибки модели возможны — проверяй важные сведения по первоисточникам.
+
+
+## Telegram Mini App
+
+- Open the bot and use the **Weffy AI** menu button (Mini App URL: `https://weffyai.onrender.com/app`).
+- Telegram Web App `initData` is validated on the server with the bot token; the browser never receives the bot token or Supabase service key.
+- The Mini App lets users select a model, chat, and see the daily request counter. Default limit: 20 requests/day (`MINIAPP_DAILY_LIMIT`).
+- Chat history is shared with the Telegram bot and stored per Telegram user in Supabase.
+- Before enabling chat, run `supabase/miniapp.sql` once in the Supabase SQL Editor and set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Render Environment.
+- Set `PUBLIC_BASE_URL` if the public Render URL changes. Render start command remains `python bot.py`.
+
+Model IDs are taken from the current Cloudflare Workers AI text-generation catalog. Some models may require a paid Workers AI plan or may be temporarily unavailable; the app reports provider errors rather than pretending every model is guaranteed.
