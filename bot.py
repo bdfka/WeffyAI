@@ -24,8 +24,8 @@ log = logging.getLogger("weffy-ai")
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 AI_API_KEY = os.getenv("AI_API_KEY", "").strip() or "local-model"
-AI_BASE_URL = os.getenv("AI_BASE_URL", "").strip()
-AI_MODEL = os.getenv("AI_MODEL", "").strip()
+AI_BASE_URL = os.getenv("AI_BASE_URL", "https://api.openai.com/v1").strip()
+AI_MODEL = os.getenv("AI_MODEL", "gpt-4o-mini").strip()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 MAX_RESULTS = max(1, min(int(os.getenv("MAX_RESULTS", "5")), 10))
@@ -37,13 +37,15 @@ MAX_TELEGRAM_MESSAGE = 4000
 
 if not BOT_TOKEN:
     raise RuntimeError("Не задан TELEGRAM_BOT_TOKEN в переменных окружения Render")
-if not AI_BASE_URL or not AI_MODEL:
-    raise RuntimeError("Задай AI_BASE_URL и AI_MODEL для своего AI endpoint")
-if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
-    raise RuntimeError("Для постоянной памяти задай SUPABASE_URL и SUPABASE_SERVICE_ROLE_KEY")
+if not AI_API_KEY:
+    raise RuntimeError("Не задан AI_API_KEY в переменных окружения Render")
 
-ai = OpenAI(api_key=AI_API_KEY, base_url=AI_BASE_URL)
-memory_db: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+ai = OpenAI(api_key=AI_API_KEY or "local-model", base_url=AI_BASE_URL)
+memory_db: Client | None = None
+if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY:
+    memory_db = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+else:
+    log.warning("Supabase memory is not configured yet; bot will run without persistent memory")
 morph = pymorphy3.MorphAnalyzer()
 last_request: dict[int, float] = {}
 heartbeat_task: asyncio.Task | None = None
@@ -143,6 +145,8 @@ def search_web(query: str) -> list[dict[str, str]]:
 
 
 def load_user_memory(telegram_user_id: int) -> list[dict[str, str]]:
+    if memory_db is None:
+        return []
     response = (
         memory_db.table("weffy_memory")
         .select("role, content")
@@ -155,6 +159,8 @@ def load_user_memory(telegram_user_id: int) -> list[dict[str, str]]:
 
 
 def save_memory_turn(telegram_user_id: int, user_text: str, assistant_text: str) -> None:
+    if memory_db is None:
+        return
     memory_db.table("weffy_memory").insert(
         [
             {"telegram_user_id": telegram_user_id, "role": "user", "content": user_text[:4000]},
@@ -164,6 +170,8 @@ def save_memory_turn(telegram_user_id: int, user_text: str, assistant_text: str)
 
 
 def forget_user_memory(telegram_user_id: int) -> None:
+    if memory_db is None:
+        return
     memory_db.table("weffy_memory").delete().eq(
         "telegram_user_id", telegram_user_id
     ).execute()
@@ -272,6 +280,11 @@ async def text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def memory_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if memory_db is None:
+        await update.effective_message.reply_text(
+            "Постоянная память пока не подключена. Администратору нужно настроить Supabase в Render."
+        )
+        return
     await update.effective_message.reply_text(
         "Память включена. Я храню историю сообщений отдельно для каждого Telegram-пользователя. "
         "Команда /forget удалит сохранённую историю твоего аккаунта."
@@ -328,7 +341,7 @@ def main() -> None:
     app.add_handler(CommandHandler("memory", memory_command))
     app.add_handler(CommandHandler("forget", forget_command))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_message))
-    log.info("Weffy AI is running with model=%s and persistent memory", AI_MODEL)
+    log.info("Weffy AI is running with model=%s; persistent_memory=%s", AI_MODEL, memory_db is not None)
     app.run_polling()
 
 
