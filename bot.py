@@ -149,7 +149,6 @@ async def answer_query(update: Update, query: str) -> None:
 
     status = await message.reply_text("🔎 Weffy AI ищет информацию…")
     try:
-        await message.chat.send_action(ChatAction.TYPING)
         results = await asyncio.to_thread(search_web, query)
         if not results:
             await status.edit_text("По этому запросу ничего не найдено. Попробуй изменить формулировку.")
