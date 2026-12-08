@@ -10,7 +10,6 @@ from pathlib import Path
 from ddgs import DDGS
 from dotenv import load_dotenv
 from openai import OpenAI
-import pymorphy3
 from supabase import Client, create_client
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
@@ -61,7 +60,17 @@ if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY:
     memory_db = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 else:
     log.warning("Supabase memory is not configured yet; bot will run without persistent memory")
-morph = pymorphy3.MorphAnalyzer()
+morph = None
+
+
+def get_morph():
+    """Initialize the Russian morphological analyzer only when a message needs it."""
+    global morph
+    if morph is None:
+        import pymorphy3
+        log.info("Initializing pymorphy3 morphology dictionary")
+        morph = pymorphy3.MorphAnalyzer()
+    return morph
 last_request: dict[int, float] = {}
 heartbeat_task: asyncio.Task | None = None
 
@@ -125,7 +134,7 @@ def query_is_blocked(query: str) -> bool:
     words = read_banwords()
     for word in words:
         if re.fullmatch(r"[а-яё]+", word):
-            blocked.add(morph.parse(word)[0].normal_form)
+            blocked.add(get_morph().parse(word)[0].normal_form)
         else:
             blocked.add(word)
 
@@ -134,7 +143,7 @@ def query_is_blocked(query: str) -> bool:
         if token in blocked:
             return True
         if re.fullmatch(r"[а-яё]+", token):
-            if morph.parse(token)[0].normal_form in blocked:
+            if get_morph().parse(token)[0].normal_form in blocked:
                 return True
 
     for entry in words:
@@ -372,6 +381,7 @@ def start_health_server() -> None:
 
 def main() -> None:
     start_health_server()
+    log.info("Health server started; initializing Telegram application")
     app = (
         Application.builder()
         .token(BOT_TOKEN)
