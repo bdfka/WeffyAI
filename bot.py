@@ -4,6 +4,7 @@ import os
 import re
 import time
 import threading
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -35,9 +36,16 @@ class SecretRedactionFilter(logging.Filter):
                     rendered = rendered.replace(BOT_TOKEN, "[REDACTED]")
                     record.msg = rendered
                     record.args = ()
+                if record.exc_info:
+                    trace = "".join(traceback.format_exception(*record.exc_info))
+                    if BOT_TOKEN in trace:
+                        record.exc_info = None
+                        record.exc_text = trace.replace(BOT_TOKEN, "[REDACTED]")
             except Exception:
                 record.msg = "[log message redacted]"
                 record.args = ()
+                record.exc_info = None
+                record.exc_text = None
         return True
 
 
