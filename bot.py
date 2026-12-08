@@ -163,20 +163,35 @@ def read_banwords() -> list[str]:
 
 
 def query_is_blocked(query: str) -> bool:
-    blocked = set()
+    blocked_forms = set()
+    blocked_lemmas = set()
     words = read_banwords()
+    analyzer = get_morph()
+
     for word in words:
         if re.fullmatch(r"[а-яё]+", word):
-            blocked.add(get_morph().parse(word)[0].normal_form)
+            parses = analyzer.parse(word)
+            if parses:
+                parsed = parses[0]
+                blocked_lemmas.add(parsed.normal_form)
+                # Add every dictionary form: cases, numbers, genders,
+                # verb tenses, imperative forms, participles, etc.
+                blocked_forms.update(
+                    form.word.lower() for form in parsed.lexeme
+                )
+                blocked_forms.add(parsed.normal_form)
         else:
-            blocked.add(word)
+            # Numeric and mixed entries such as "18" and "18+" are matched
+            # exactly, not as substrings of other numbers.
+            blocked_forms.add(word)
 
     tokens = re.findall(r"[а-яёa-z0-9+]+", query.lower())
     for token in tokens:
-        if token in blocked:
+        if token in blocked_forms:
             return True
         if re.fullmatch(r"[а-яё]+", token):
-            if get_morph().parse(token)[0].normal_form in blocked:
+            parses = analyzer.parse(token)
+            if parses and parses[0].normal_form in blocked_lemmas:
                 return True
 
     for entry in words:
