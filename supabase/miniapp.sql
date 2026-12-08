@@ -31,7 +31,7 @@ create or replace function public.weffy_consume_quota(
 )
 returns table(allowed boolean, used integer, daily_limit integer, reset_at timestamptz)
 language plpgsql
-security definer
+security invoker
 set search_path = public
 as $$
 declare
@@ -67,4 +67,6 @@ $$;
 
 drop function if exists public.weffy_consume_quota(bigint, integer);
 revoke all on function public.weffy_consume_quota(bigint, integer, text) from public, anon, authenticated;
+grant select, insert, delete on public.weffy_memory to service_role;
+grant select, insert, update on public.weffy_usage to service_role;
 grant execute on function public.weffy_consume_quota(bigint, integer, text) to service_role;
